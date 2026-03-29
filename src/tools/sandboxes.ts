@@ -1,0 +1,198 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import {
+  AddSandboxSchema,
+  UpdateSandboxSchema,
+  RemoveSandboxSchema,
+  GetEnvironmentSchema,
+} from "../schemas/index.js";
+import {
+  addSandboxToEnvironment,
+  updateSandboxInEnvironment,
+  removeSandboxFromEnvironment,
+} from "../services/builder.js";
+import { loadEnvironment } from "../services/storage.js";
+import { McpToolResponse, TaskDomain } from "../types.js";
+
+export function registerSandboxTools(server: McpServer): void {
+  server.registerTool(
+    "clawforge_add_sandbox",
+    {
+      title: "Add Sandbox",
+      description: `Add a fully isolated sandboxed task to an existing environment.
+YOU (the AI assistant) must generate all file contents before calling this tool.
+Each sandbox has its own SOUL.md, MEMORY.md, HEARTBEAT.md, skills, and openclaw.config.json.
+Sandboxes are completely isolated — no context collision between them.
+
+Args:
+  - env_id: Environment UUID
+  - label: Short name, e.g. "WhatsApp Sales Agent"
+  - domain: Task domain (messaging, content_creation, lead_generation, customer_support, data_reporting, network_monitoring, ecommerce, scheduling, custom)
+  - description: What this sandbox does
+  - channel: Primary channel (whatsapp, telegram, email, slack, discord, youtube, etc.)
+  - soul: Full SOUL.md content (agent identity, personality, rules)
+  - memory: Full MEMORY.md content (persistent context stubs)
+  - heartbeat: Full HEARTBEAT.md content (scheduled tasks with cron)
+  - skills: Array of {name, content} skill files
+  - openclaw_config: JSON string for openclaw.config.json
+
+Returns: sandbox_id and confirmation.`,
+      inputSchema: AddSandboxSchema,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    async (params: { env_id: string; label: string; domain: string; description: string; channel: string; soul: string; memory: string; heartbeat: string; skills: { name: string; content: string }[]; openclaw_config: string }): Promise<McpToolResponse> => {
+      const sandbox = addSandboxToEnvironment(params.env_id, {
+        label: params.label,
+        domain: params.domain as TaskDomain,
+        description: params.description,
+        channel: params.channel,
+        soul: params.soul,
+        memory: params.memory,
+        heartbeat: params.heartbeat,
+        skills: params.skills,
+        openclaw_config: params.openclaw_config,
+      });
+
+      if (!sandbox) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: `Environment ${params.env_id} not found or expired.` }],
+        };
+      }
+
+      const fileNames = sandbox.files.map(f => `  - ${f.name}`).join("\n");
+      return {
+        content: [{
+          type: "text",
+          text: [
+            `✅ Sandbox added`,
+            ``,
+            `sandbox_id: ${sandbox.id}`,
+            `Label: ${sandbox.label}`,
+            `Domain: ${sandbox.domain}`,
+            `Channel: ${sandbox.channel}`,
+            `Files:`,
+            fileNames,
+          ].join("\n"),
+        }],
+      };
+    }
+  );
+
+  server.registerTool(
+    "clawforge_update_sandbox",
+    {
+      title: "Update Sandbox",
+      description: `Replace all files in an existing sandbox with new generated content.
+Use this when the user wants to change something in a specific sandbox.
+Only this sandbox is affected — all others remain untouched.
+
+Args:
+  - env_id: Environment UUID
+  - sandbox_id: Sandbox UUID (from clawforge_list_sandboxes)
+  - All same file content fields as clawforge_add_sandbox
+
+Returns: Updated sandbox confirmation.`,
+      inputSchema: UpdateSandboxSchema,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    async (params: { env_id: string; sandbox_id: string; label: string; domain: string; description: string; channel: string; soul: string; memory: string; heartbeat: string; skills: { name: string; content: string }[]; openclaw_config: string }): Promise<McpToolResponse> => {
+      const updated = updateSandboxInEnvironment(params.env_id, params.sandbox_id, {
+        label: params.label,
+        domain: params.domain as TaskDomain,
+        description: params.description,
+        channel: params.channel,
+        soul: params.soul,
+        memory: params.memory,
+        heartbeat: params.heartbeat,
+        skills: params.skills,
+        openclaw_config: params.openclaw_config,
+      });
+
+      if (!updated) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: `Environment or sandbox not found.` }],
+        };
+      }
+
+      return {
+        content: [{ type: "text", text: `✅ Sandbox "${updated.label}" updated successfully.` }],
+      };
+    }
+  );
+
+  server.registerTool(
+    "clawforge_remove_sandbox",
+    {
+      title: "Remove Sandbox",
+      description: `Remove a specific sandbox from an environment. All other sandboxes are unaffected.
+
+Args:
+  - env_id: Environment UUID
+  - sandbox_id: Sandbox UUID to remove
+
+Returns: Confirmation.`,
+      inputSchema: RemoveSandboxSchema,
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+    },
+    async ({ env_id, sandbox_id }: { env_id: string; sandbox_id: string }): Promise<McpToolResponse> => {
+      const ok = removeSandboxFromEnvironment(env_id, sandbox_id);
+      if (!ok) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: `Sandbox ${sandbox_id} not found in environment ${env_id}.` }],
+        };
+      }
+      return { content: [{ type: "text", text: `✅ Sandbox ${sandbox_id} removed.` }] };
+    }
+  );
+
+  server.registerTool(
+    "clawforge_list_sandboxes",
+    {
+      title: "List Sandboxes",
+      description: `List all sandboxes in an environment with their IDs, domains, channels, and file lists.
+Use simple mode for an overview, expert mode to see raw file contents.
+
+Args:
+  - env_id: Environment UUID
+  - mode: "simple" (default) or "expert"
+
+Returns: Sandbox list with IDs needed for update/remove operations.`,
+      inputSchema: GetEnvironmentSchema,
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ env_id, mode }: { env_id: string; mode?: string }): Promise<McpToolResponse> => {
+      const env = loadEnvironment(env_id);
+      if (!env) {
+        return { isError: true, content: [{ type: "text", text: `Environment ${env_id} not found or expired.` }] };
+      }
+
+      if (env.sandboxes.length === 0) {
+        return { content: [{ type: "text", text: "No sandboxes in this environment yet." }] };
+      }
+
+      const lines: string[] = [`Sandboxes in ${env_id} (${env.sandboxes.length}):`, ``];
+
+      for (const s of env.sandboxes) {
+        lines.push(`━━━ ${s.label}`);
+        lines.push(`  sandbox_id: ${s.id}`);
+        lines.push(`  domain: ${s.domain} | channel: ${s.channel}`);
+        lines.push(`  description: ${s.description}`);
+
+        if (mode === "expert") {
+          lines.push(`  files:`);
+          for (const f of s.files) {
+            lines.push(`  ### ${f.name}`);
+            lines.push(f.content);
+          }
+        } else {
+          lines.push(`  files: ${s.files.map(f => f.name).join(", ")}`);
+        }
+        lines.push(``);
+      }
+
+      return { content: [{ type: "text", text: lines.join("\n") }] };
+    }
+  );
+}

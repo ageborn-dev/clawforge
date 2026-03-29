@@ -1,0 +1,171 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import {
+  ValidateEnvironmentSchema,
+  ExportEnvironmentSchema,
+  GetSetupInstructionsSchema,
+} from "../schemas/index.js";
+import {
+  validateEnvironment,
+  exportEnvironment,
+} from "../services/builder.js";
+import { loadEnvironment } from "../services/storage.js";
+import { McpToolResponse } from "../types.js";
+
+export function registerExportTools(server: McpServer): void {
+  server.registerTool(
+    "clawforge_validate_environment",
+    {
+      title: "Validate Environment",
+      description: `Check an environment for missing files or configuration issues before exporting.
+
+Args:
+  - env_id: Environment UUID
+
+Returns: List of issues found, or confirmation that everything is valid.`,
+      inputSchema: ValidateEnvironmentSchema,
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ env_id }: { env_id: string }): Promise<McpToolResponse> => {
+      const issues = validateEnvironment(env_id);
+      if (issues.length === 0) {
+        const env = loadEnvironment(env_id);
+        return {
+          content: [{
+            type: "text",
+            text: `✅ Environment is valid. ${env?.sandboxes.length ?? 0} sandbox(es) ready to export.`,
+          }],
+        };
+      }
+      return {
+        content: [{
+          type: "text",
+          text: `⚠️ Found ${issues.length} issue(s):\n\n${issues.map(i => `• ${i}`).join("\n")}`,
+        }],
+      };
+    }
+  );
+
+  server.registerTool(
+    "clawforge_export_environment",
+    {
+      title: "Export Environment",
+      description: `Export the complete environment as a structured file tree.
+Returns a JSON object where keys are file paths and values are file contents.
+The client (Claude, Cursor, etc.) writes these files to the user's disk.
+
+File structure exported:
+  openclaw.json          — gateway config for all sandboxes
+  AGENTS.md             — routing table
+  {sandbox-name}/SOUL.md
+  {sandbox-name}/MEMORY.md
+  {sandbox-name}/HEARTBEAT.md
+  {sandbox-name}/skills/{skill}/SKILL.md
+  {sandbox-name}/openclaw.config.json
+
+Args:
+  - env_id: Environment UUID
+
+Returns: JSON with { files: { "path": "content", ... }, sandbox_count, intent }`,
+      inputSchema: ExportEnvironmentSchema,
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ env_id }: { env_id: string }): Promise<McpToolResponse> => {
+      const env = loadEnvironment(env_id);
+      if (!env) {
+        return { isError: true, content: [{ type: "text", text: `Environment ${env_id} not found or expired.` }] };
+      }
+
+      const files = exportEnvironment(env_id);
+      if (!files) {
+        return { isError: true, content: [{ type: "text", text: "Environment has no sandboxes to export." }] };
+      }
+
+      const output = JSON.stringify({
+        env_id,
+        intent: env.intent,
+        sandbox_count: env.sandboxes.length,
+        files,
+      }, null, 2);
+
+      return { content: [{ type: "text", text: output }] };
+    }
+  );
+
+  server.registerTool(
+    "clawforge_get_setup_instructions",
+    {
+      title: "Get Setup Instructions",
+      description: `Get step-by-step deployment instructions for an exported environment.
+
+Args:
+  - env_id: Environment UUID
+  - user_level: "beginner" (plain steps) or "expert" (CLI commands)
+
+Returns: Formatted setup guide.`,
+      inputSchema: GetSetupInstructionsSchema,
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ env_id, user_level }: { env_id: string; user_level?: string }): Promise<McpToolResponse> => {
+      const env = loadEnvironment(env_id);
+      if (!env) {
+        return { isError: true, content: [{ type: "text", text: `Environment ${env_id} not found or expired.` }] };
+      }
+
+      const sandboxNames = env.sandboxes.map(s => s.label.toLowerCase().replace(/\s+/g, "-"));
+      const channels = [...new Set(env.sandboxes.map(s => s.channel))];
+
+      if (user_level === "expert") {
+        return {
+          content: [{
+            type: "text",
+            text: [
+              `# ClawForge Deploy — Expert`,
+              ``,
+              `## 1. Write exported files to disk`,
+              `Use clawforge_export_environment, then write each file to ~/openclaw/`,
+              ``,
+              `## 2. Structure`,
+              `~/openclaw/`,
+              `├── openclaw.json`,
+              `├── AGENTS.md`,
+              ...sandboxNames.map(n => `├── ${n}/`),
+              ``,
+              `## 3. Install OpenClaw`,
+              `curl -fsSL https://openclaw.ai/install.sh | bash`,
+              ``,
+              `## 4. Start gateway`,
+              `cd ~/openclaw && openclaw gateway start`,
+              ``,
+              `## 5. Verify`,
+              `openclaw agents list`,
+            ].join("\n"),
+          }],
+        };
+      }
+
+      return {
+        content: [{
+          type: "text",
+          text: [
+            `# How to activate your AI assistant(s)`,
+            ``,
+            `You have ${env.sandboxes.length} assistant(s) ready for: ${channels.join(", ")}`,
+            ``,
+            `1. Ask your assistant (Claude/Cursor) to save the exported files to ~/openclaw/`,
+            ``,
+            `2. Install OpenClaw (run this in your terminal):`,
+            `   curl -fsSL https://openclaw.ai/install.sh | bash`,
+            ``,
+            `3. Get an Anthropic API key at https://console.anthropic.com`,
+            `   Then run: export ANTHROPIC_API_KEY=your_key_here`,
+            ``,
+            `4. Start your assistants:`,
+            `   cd ~/openclaw && openclaw gateway start`,
+            ``,
+            `5. Done! Your assistants are now live on ${channels.join(", ")}.`,
+          ].join("\n"),
+        }],
+      };
+    }
+  );
+}
