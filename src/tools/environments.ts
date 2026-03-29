@@ -22,13 +22,13 @@ This tool only creates the session container — it does not generate any files.
 Args:
   - intent (string): What the user wants to automate
   - language (string): Language for content (default: English)
-  - default_model (string, optional): Default AI model for all agents (e.g. "claude-3-5-sonnet", "gpt-4o")
+  - default_model (string, optional): Default AI model for all agents (e.g. "claude-4-6-sonnet", "gpt-5.1")
   - gateway_port (number, optional): Gateway port (default: 18789)
   - gateway_bind (string, optional): Network bind — "loopback" (default), "lan", or "any"
   - heartbeat_interval (string, optional): Default heartbeat polling interval (default: "30m")
   - session_scope (string, optional): Session isolation — "per-sender" (default), "per-thread", or "global"
   - env_vars (string[], optional): Required environment variable names to declare in openclaw.json env section
-  - channel_models (object, optional): Per-channel model overrides, e.g. {"whatsapp": "gpt-4o"}
+  - channel_models (object, optional): Per-channel model overrides, e.g. {"whatsapp": "gpt-5.1"}
 
 Returns: env_id to use in subsequent calls.`,
       inputSchema: CreateEnvironmentSchema,
