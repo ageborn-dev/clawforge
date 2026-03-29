@@ -14,6 +14,8 @@ export interface SkillInput {
   name: string;
   description: string;
   content: string;
+  version?: string;
+  ref?: string;
   tags?: string[];
   requires_env?: string[];
   requires_bins?: string[];
@@ -23,7 +25,7 @@ export interface SandboxInput {
   label: string;
   domain: TaskDomain;
   description: string;
-  channel: string;
+  channels: string[];
   soul: string;
   memory: string;
   heartbeat: string;
@@ -34,7 +36,13 @@ export interface SandboxInput {
 }
 
 function buildSkillFrontmatter(skill: SkillInput): string {
-  const lines: string[] = ["---", `name: ${skill.name}`, `description: ${skill.description}`, "version: 1.0.0"];
+  const lines: string[] = [
+    "---",
+    `name: ${skill.name}`,
+    `description: ${skill.description}`,
+    `version: ${skill.version ?? "1.0.0"}`,
+  ];
+  if (skill.ref) lines.push(`extends: ${skill.ref}`);
   if (skill.tags && skill.tags.length > 0) {
     lines.push(`tags: [${skill.tags.join(", ")}]`);
   }
@@ -44,12 +52,8 @@ function buildSkillFrontmatter(skill: SkillInput): string {
     lines.push("metadata:");
     lines.push("  openclaw:");
     lines.push("    requires:");
-    if (hasEnv) {
-      lines.push(`      env: [${skill.requires_env!.join(", ")}]`);
-    }
-    if (hasBins) {
-      lines.push(`      bins: [${skill.requires_bins!.join(", ")}]`);
-    }
+    if (hasEnv) lines.push(`      env: [${skill.requires_env!.join(", ")}]`);
+    if (hasBins) lines.push(`      bins: [${skill.requires_bins!.join(", ")}]`);
   }
   lines.push("---");
   return lines.join("\n");
@@ -73,13 +77,29 @@ function assembleSandboxFiles(input: SandboxInput): SandboxFile[] {
   return files;
 }
 
-export function createEnvironment(intent: string, language: string, defaultModel?: string): ClawforgeEnvironment {
+export function createEnvironment(
+  intent: string,
+  language: string,
+  defaultModel?: string,
+  gatewayPort?: number,
+  gatewayBind?: string,
+  heartbeatInterval?: string,
+  sessionScope?: string,
+  envVars?: string[],
+  channelModels?: Record<string, string>
+): ClawforgeEnvironment {
   const env: ClawforgeEnvironment = {
     id: uuidv4(),
     state: "review",
     intent,
     language,
     defaultModel,
+    gatewayPort,
+    gatewayBind,
+    heartbeatInterval,
+    sessionScope,
+    envVars,
+    channelModels,
     sandboxes: [],
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
@@ -97,7 +117,7 @@ export function addSandboxToEnvironment(envId: string, input: SandboxInput): San
     label: input.label,
     domain: input.domain,
     description: input.description,
-    channel: input.channel,
+    channels: input.channels,
     model: input.model,
     crons: input.crons,
     status: "ready",
@@ -122,7 +142,7 @@ export function updateSandboxInEnvironment(envId: string, sandboxId: string, inp
     label: input.label,
     domain: input.domain,
     description: input.description,
-    channel: input.channel,
+    channels: input.channels,
     model: input.model,
     crons: input.crons,
     status: "ready",
@@ -157,20 +177,31 @@ const CHANNEL_DM_POLICIES: Record<string, string> = {
 };
 
 export function buildGatewayConfig(env: ClawforgeEnvironment): string {
-  const channelSet = new Set(env.sandboxes.map(s => s.channel.toLowerCase()));
+  const channelAgents: Record<string, string[]> = {};
+  for (const s of env.sandboxes) {
+    const agentKey = s.label.toLowerCase().replace(/\s+/g, "-");
+    for (const ch of s.channels) {
+      const chLower = ch.toLowerCase();
+      if (chLower === "internal") continue;
+      if (!channelAgents[chLower]) channelAgents[chLower] = [];
+      channelAgents[chLower].push(agentKey);
+    }
+  }
+
   const channels: Record<string, unknown> = {};
-  for (const ch of channelSet) {
-    if (ch === "internal") continue;
-    channels[ch] = { enabled: true, ...(CHANNEL_DM_POLICIES[ch] ? { dmPolicy: CHANNEL_DM_POLICIES[ch] } : {}) };
+  for (const [ch, agents] of Object.entries(channelAgents)) {
+    const entry: Record<string, unknown> = { enabled: true };
+    if (CHANNEL_DM_POLICIES[ch]) entry.dmPolicy = CHANNEL_DM_POLICIES[ch];
+    if (agents.length > 0) entry.agents = agents;
+    if (env.channelModels?.[ch]) entry.model = env.channelModels[ch];
+    channels[ch] = entry;
   }
 
   const agentDefaults: Record<string, unknown> = {
     sandbox: "docker",
-    heartbeat: { every: "30m" },
+    heartbeat: { every: env.heartbeatInterval ?? "30m" },
   };
-  if (env.defaultModel) {
-    agentDefaults.model = env.defaultModel;
-  }
+  if (env.defaultModel) agentDefaults.model = env.defaultModel;
 
   const overrides: Record<string, unknown> = {};
   for (const s of env.sandboxes) {
@@ -190,21 +221,28 @@ export function buildGatewayConfig(env: ClawforgeEnvironment): string {
     }
   }
 
+  const envSection: Record<string, string> = {};
+  if (env.envVars) {
+    for (const key of env.envVars) {
+      envSection[key] = "";
+    }
+  }
+
   const config: Record<string, unknown> = {
-    gateway: { port: 18789, bind: "loopback" },
+    gateway: { port: env.gatewayPort ?? 18789, bind: env.gatewayBind ?? "loopback" },
     agents: {
       defaults: agentDefaults,
       ...(Object.keys(overrides).length > 0 ? { overrides } : {}),
     },
     channels,
-    session: { scope: "per-sender" },
+    session: { scope: env.sessionScope ?? "per-sender" },
     tools: { sandboxing: true, webSearch: true },
     ...(Object.keys(crons).length > 0 ? { crons } : {}),
-    env: {},
+    env: envSection,
   };
 
   if (env.defaultModel) {
-    (config as Record<string, unknown>).models = { primaryModel: env.defaultModel };
+    config.models = { primaryModel: env.defaultModel };
   }
 
   return JSON.stringify(config, null, 2);
@@ -223,7 +261,7 @@ export function buildSetupReadme(env: ClawforgeEnvironment): string {
     const key = s.label.toLowerCase().replace(/\s+/g, "-");
     lines.push(`### ${s.label}`);
     lines.push(`- **Workspace:** \`~/openclaw/${key}/\``);
-    lines.push(`- **Channel:** ${s.channel}`);
+    lines.push(`- **Channels:** ${s.channels.join(", ")}`);
     lines.push(`- **Domain:** ${s.domain}`);
     lines.push(`- **Description:** ${s.description}`);
     if (s.model) lines.push(`- **Model override:** ${s.model}`);
@@ -308,10 +346,9 @@ export function exportEnvironment(envId: string): Record<string, string> | null 
 
   const allEnvVars: Record<string, string> = {};
   const gatewayConfigRaw = JSON.parse(buildGatewayConfig(env)) as Record<string, unknown>;
-  const prefix = "OPENCLAW";
   const { envVars: gwEnvVars, sanitized: sanitizedConfig } = extractSecretsFromConfig(
     (gatewayConfigRaw.env ?? {}) as Record<string, unknown>,
-    prefix
+    "OPENCLAW"
   );
   Object.assign(allEnvVars, gwEnvVars);
   gatewayConfigRaw.env = sanitizedConfig;
@@ -342,6 +379,7 @@ export function importEnvironmentFromDisk(dirPath: string, intent?: string): Cla
   const gwPath = path.join(dirPath, "openclaw.json");
   const agentOverrides: Record<string, { model?: string }> = {};
   const agentCrons: Record<string, CronEntry[]> = {};
+  const agentChannels: Record<string, string[]> = {};
 
   if (fs.existsSync(gwPath)) {
     try {
@@ -362,6 +400,17 @@ export function importEnvironmentFromDisk(dirPath: string, intent?: string): Cla
         for (const [name, c] of Object.entries(crons)) {
           if (!agentCrons[c.workspace]) agentCrons[c.workspace] = [];
           agentCrons[c.workspace].push({ name, schedule: c.schedule, task: c.prompt });
+        }
+      }
+      const channelsConfig = gw.channels as Record<string, { agents?: string[] }> | undefined;
+      if (channelsConfig) {
+        for (const [chName, chCfg] of Object.entries(channelsConfig)) {
+          if (chCfg.agents) {
+            for (const agentName of chCfg.agents) {
+              if (!agentChannels[agentName]) agentChannels[agentName] = [];
+              agentChannels[agentName].push(chName);
+            }
+          }
         }
       }
     } catch { /* ignore parse errors */ }
@@ -395,12 +444,13 @@ export function importEnvironmentFromDisk(dirPath: string, intent?: string): Cla
     if (files.length === 0) continue;
 
     const override = agentOverrides[entry.name];
+    const recoveredChannels = agentChannels[entry.name] ?? ["unknown"];
     sandboxes.push({
       id: uuidv4(),
       label: entry.name,
       domain: "custom",
       description: `Imported from ${entry.name}`,
-      channel: "unknown",
+      channels: recoveredChannels,
       model: override?.model,
       crons: agentCrons[entry.name],
       status: "ready",

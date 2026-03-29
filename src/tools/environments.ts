@@ -22,14 +22,40 @@ This tool only creates the session container — it does not generate any files.
 Args:
   - intent (string): What the user wants to automate
   - language (string): Language for content (default: English)
-  - default_model (string, optional): Default AI model for all agents (e.g. "claude-4-6-sonnet", "gpt-5.1"). Omit to use OpenClaw's built-in default.
+  - default_model (string, optional): Default AI model for all agents (e.g. "claude-3-5-sonnet", "gpt-4o")
+  - gateway_port (number, optional): Gateway port (default: 18789)
+  - gateway_bind (string, optional): Network bind — "loopback" (default), "lan", or "any"
+  - heartbeat_interval (string, optional): Default heartbeat polling interval (default: "30m")
+  - session_scope (string, optional): Session isolation — "per-sender" (default), "per-thread", or "global"
+  - env_vars (string[], optional): Required environment variable names to declare in openclaw.json env section
+  - channel_models (object, optional): Per-channel model overrides, e.g. {"whatsapp": "gpt-4o"}
 
 Returns: env_id to use in subsequent calls.`,
       inputSchema: CreateEnvironmentSchema,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
-    async ({ intent, language, default_model }: { intent: string; language?: string; default_model?: string }): Promise<McpToolResponse> => {
-      const env = createEnvironment(intent, language || "English", default_model);
+    async (params: {
+      intent: string;
+      language?: string;
+      default_model?: string;
+      gateway_port?: number;
+      gateway_bind?: string;
+      heartbeat_interval?: string;
+      session_scope?: string;
+      env_vars?: string[];
+      channel_models?: Record<string, string>;
+    }): Promise<McpToolResponse> => {
+      const env = createEnvironment(
+        params.intent,
+        params.language || "English",
+        params.default_model,
+        params.gateway_port,
+        params.gateway_bind,
+        params.heartbeat_interval,
+        params.session_scope,
+        params.env_vars,
+        params.channel_models
+      );
       return {
         content: [{
           type: "text",
@@ -41,7 +67,7 @@ Returns: env_id to use in subsequent calls.`,
             `Language: ${env.language}`,
             ``,
             `Next: use clawforge_add_sandbox to add sandboxed tasks.`,
-            `Each sandbox needs: label, domain, channel, soul, memory, heartbeat, agents_md, skills.`,
+            `Each sandbox needs: label, domain, channels, soul, memory, heartbeat, agents_md, skills.`,
             `Optional per-sandbox: model (override), crons (precise scheduled tasks).`,
           ].join("\n"),
         }],
@@ -102,7 +128,8 @@ Args:
       title: "Import Environment",
       description: `Import an existing on-disk OpenClaw directory into a new ClawForge session.
 Scans the directory for agent workspace folders, each containing SOUL.md, MEMORY.md, HEARTBEAT.md,
-AGENTS.md, and a skills/ subdirectory. Also reads the root openclaw.json for model overrides and crons.
+AGENTS.md, and a skills/ subdirectory. Also reads the root openclaw.json for model overrides,
+crons, and channel-to-agent bindings to recover full channel assignments per sandbox.
 Use this to surgically update an already deployed OpenClaw project via ClawForge.
 
 Args:
@@ -129,7 +156,7 @@ Returns: env_id of the newly created session.`,
             ``,
             `env_id: ${env.id}`,
             `Sandboxes imported: ${env.sandboxes.length}`,
-            env.sandboxes.map(s => `  - ${s.label} (${s.files.length} files)`).join("\n"),
+            env.sandboxes.map(s => `  - ${s.label} (channels: ${s.channels.join(", ")}, ${s.files.length} files)`).join("\n"),
             ``,
             `Use clawforge_list_sandboxes or clawforge_update_sandbox to modify sandboxes.`,
           ].join("\n"),

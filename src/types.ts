@@ -29,7 +29,7 @@ export interface Sandbox {
   label: string;
   domain: TaskDomain;
   description: string;
-  channel: string;
+  channels: string[];
   model?: string;
   crons?: CronEntry[];
   status: SandboxStatus;
@@ -42,6 +42,12 @@ export interface ClawforgeEnvironment {
   intent: string;
   language: string;
   defaultModel?: string;
+  gatewayPort?: number;
+  gatewayBind?: string;
+  heartbeatInterval?: string;
+  sessionScope?: string;
+  envVars?: string[];
+  channelModels?: Record<string, string>;
   sandboxes: Sandbox[];
   createdAt: string;
   updatedAt: string;

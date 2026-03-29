@@ -112,7 +112,7 @@ Returns: Formatted setup guide.`,
       }
 
       const sandboxNames = env.sandboxes.map(s => s.label.toLowerCase().replace(/\s+/g, "-"));
-      const channels = [...new Set(env.sandboxes.map(s => s.channel))];
+      const channels = [...new Set(env.sandboxes.flatMap(s => s.channels))];
 
       if (user_level === "expert") {
         return {
