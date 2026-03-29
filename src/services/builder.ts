@@ -1,3 +1,5 @@
+import fs from "fs";
+import path from "path";
 import { v4 as uuidv4 } from "uuid";
 import {
   ClawforgeEnvironment,
@@ -16,7 +18,34 @@ export interface SandboxInput {
   memory: string;
   heartbeat: string;
   skills: Array<{ name: string; content: string }>;
-  openclaw_config: string;
+  openclaw_config: Record<string, unknown>;
+}
+
+const CRON_FIELD_RE = /^[\*\d\/,\-]+$/;
+const NAMED_SCHEDULE_RE = /^@(yearly|annually|monthly|weekly|daily|midnight|hourly)(\s+.*)?$/i;
+
+function validateCronSchedules(content: string): string[] {
+  const issues: string[] = [];
+  for (const raw of content.split("\n")) {
+    const line = raw.trim();
+    const colonMatch = line.match(/^[-*]?\s*cron\s*:\s*(.+)$/i);
+    const schedule = colonMatch ? colonMatch[1].trim() : null;
+    const bareTokens = line.split(/\s+/);
+    const isBare =
+      !colonMatch &&
+      bareTokens.length >= 5 &&
+      bareTokens.slice(0, 5).every((t) => CRON_FIELD_RE.test(t));
+
+    const candidate = schedule ?? (isBare ? line : null);
+    if (!candidate) continue;
+    if (NAMED_SCHEDULE_RE.test(candidate)) continue;
+
+    const fields = candidate.split(/\s+/).slice(0, 5);
+    if (fields.length < 5 || !fields.every((f) => CRON_FIELD_RE.test(f))) {
+      issues.push(`invalid cron expression: "${candidate}"`);
+    }
+  }
+  return issues;
 }
 
 function assembleSandboxFiles(input: SandboxInput): SandboxFile[] {
@@ -26,9 +55,10 @@ function assembleSandboxFiles(input: SandboxInput): SandboxFile[] {
     { name: "HEARTBEAT.md", content: input.heartbeat },
   ];
   for (const skill of input.skills) {
-    files.push({ name: `skills/${skill.name}/SKILL.md`, content: skill.content });
+    const safeName = skill.name.replace(/[^a-zA-Z0-9_\-]/g, "_");
+    files.push({ name: `skills/${safeName}/SKILL.md`, content: skill.content });
   }
-  files.push({ name: "openclaw.config.json", content: input.openclaw_config });
+  files.push({ name: "openclaw.config.json", content: JSON.stringify(input.openclaw_config, null, 2) });
   return files;
 }
 
@@ -152,9 +182,56 @@ export function validateEnvironment(envId: string): string[] {
       if (!names.includes(req)) issues.push(`Sandbox "${s.label}": missing ${req}`);
     }
     if (s.status === "error") issues.push(`Sandbox "${s.label}": status is error`);
+
+    const hbFile = s.files.find(f => f.name === "HEARTBEAT.md");
+    if (hbFile) {
+      for (const cronIssue of validateCronSchedules(hbFile.content)) {
+        issues.push(`Sandbox "${s.label}": ${cronIssue}`);
+      }
+    }
+
+    const cfgFile = s.files.find(f => f.name === "openclaw.config.json");
+    if (cfgFile) {
+      try {
+        JSON.parse(cfgFile.content);
+      } catch {
+        issues.push(`Sandbox "${s.label}": openclaw.config.json contains invalid JSON`);
+      }
+    }
   }
 
   return issues;
+}
+
+const SECRET_KEY_RE = /key|token|secret|password|api/i;
+
+function extractSecrets(
+  obj: Record<string, unknown>,
+  prefix: string
+): { envVars: Record<string, string>; sanitized: Record<string, unknown> } {
+  const envVars: Record<string, string> = {};
+  const sanitized: Record<string, unknown> = {};
+
+  for (const [k, v] of Object.entries(obj)) {
+    const varName = `${prefix}_${k.toUpperCase()}`;
+    if (
+      typeof v === "string" &&
+      v.length > 0 &&
+      SECRET_KEY_RE.test(k) &&
+      !v.startsWith("process.env")
+    ) {
+      envVars[varName] = v;
+      sanitized[k] = `process.env.${varName}`;
+    } else if (typeof v === "object" && v !== null && !Array.isArray(v)) {
+      const nested = extractSecrets(v as Record<string, unknown>, varName);
+      Object.assign(envVars, nested.envVars);
+      sanitized[k] = nested.sanitized;
+    } else {
+      sanitized[k] = v;
+    }
+  }
+
+  return { envVars, sanitized };
 }
 
 export function exportEnvironment(envId: string): Record<string, string> | null {
@@ -166,12 +243,92 @@ export function exportEnvironment(envId: string): Record<string, string> | null 
     "AGENTS.md": buildAgentsRoutingMd(env),
   };
 
+  const allEnvVars: Record<string, string> = {};
+
   for (const sandbox of env.sandboxes) {
     const key = sandbox.label.toLowerCase().replace(/\s+/g, "-");
+    const prefix = key.toUpperCase().replace(/-/g, "_");
+
     for (const file of sandbox.files) {
-      files[`${key}/${file.name}`] = file.content;
+      if (file.name === "openclaw.config.json") {
+        try {
+          const configObj = JSON.parse(file.content) as Record<string, unknown>;
+          const { envVars, sanitized } = extractSecrets(configObj, prefix);
+          Object.assign(allEnvVars, envVars);
+          files[`${key}/${file.name}`] = JSON.stringify(sanitized, null, 2);
+        } catch {
+          files[`${key}/${file.name}`] = file.content;
+        }
+      } else {
+        files[`${key}/${file.name}`] = file.content;
+      }
     }
   }
 
+  if (Object.keys(allEnvVars).length > 0) {
+    files[".env.template"] = Object.keys(allEnvVars).map(k => `${k}=`).join("\n") + "\n";
+  }
+
   return files;
+}
+
+export function importEnvironmentFromDisk(
+  dirPath: string,
+  intent?: string
+): ClawforgeEnvironment | null {
+  if (!fs.existsSync(dirPath)) return null;
+
+  const sandboxes: Sandbox[] = [];
+
+  for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const sandboxDir = path.join(dirPath, entry.name);
+    const files: SandboxFile[] = [];
+
+    for (const fname of ["SOUL.md", "MEMORY.md", "HEARTBEAT.md", "openclaw.config.json"]) {
+      const fpath = path.join(sandboxDir, fname);
+      if (fs.existsSync(fpath)) {
+        files.push({ name: fname, content: fs.readFileSync(fpath, "utf8") });
+      }
+    }
+
+    const skillsDir = path.join(sandboxDir, "skills");
+    if (fs.existsSync(skillsDir)) {
+      for (const skillEntry of fs.readdirSync(skillsDir, { withFileTypes: true })) {
+        if (!skillEntry.isDirectory()) continue;
+        const skillFile = path.join(skillsDir, skillEntry.name, "SKILL.md");
+        if (fs.existsSync(skillFile)) {
+          files.push({
+            name: `skills/${skillEntry.name}/SKILL.md`,
+            content: fs.readFileSync(skillFile, "utf8"),
+          });
+        }
+      }
+    }
+
+    if (files.length === 0) continue;
+
+    sandboxes.push({
+      id: uuidv4(),
+      label: entry.name,
+      domain: "custom",
+      description: `Imported from ${entry.name}`,
+      channel: "unknown",
+      status: "ready",
+      files,
+    });
+  }
+
+  const env: ClawforgeEnvironment = {
+    id: uuidv4(),
+    state: "review",
+    intent: intent ?? `Imported from ${dirPath}`,
+    language: "English",
+    sandboxes,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+
+  saveEnvironment(env);
+  return env;
 }

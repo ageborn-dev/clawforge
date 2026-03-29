@@ -22,7 +22,7 @@ export function loadEnvironment(envId: string): ClawforgeEnvironment | null {
   const p = sessionPath(envId);
   if (!fs.existsSync(p)) return null;
   const env: ClawforgeEnvironment = JSON.parse(fs.readFileSync(p, "utf8"));
-  if (Date.now() - new Date(env.createdAt).getTime() > SESSION_TTL_MS) {
+  if (Date.now() - new Date(env.updatedAt).getTime() > SESSION_TTL_MS) {
     fs.unlinkSync(p);
     return null;
   }
@@ -41,7 +41,7 @@ export function listEnvironments(): ClawforgeEnvironment[] {
     const env: ClawforgeEnvironment = JSON.parse(
       fs.readFileSync(path.join(SESSION_DIR, file), "utf8")
     );
-    if (Date.now() - new Date(env.createdAt).getTime() > SESSION_TTL_MS) {
+    if (Date.now() - new Date(env.updatedAt).getTime() > SESSION_TTL_MS) {
       fs.unlinkSync(path.join(SESSION_DIR, file));
       continue;
     }

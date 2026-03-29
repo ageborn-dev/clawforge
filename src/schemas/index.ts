@@ -1,5 +1,19 @@
 import { z } from "zod";
 
+const openclawConfigSchema = z.preprocess(
+  (val) => {
+    if (typeof val === "string") {
+      try {
+        return JSON.parse(val);
+      } catch {
+        throw new Error("openclaw_config must be valid JSON");
+      }
+    }
+    return val;
+  },
+  z.record(z.string(), z.any())
+);
+
 export const CreateEnvironmentSchema = {
   intent: z.string(),
   language: z.string().optional(),
@@ -21,7 +35,7 @@ export const AddSandboxSchema = {
   memory: z.string(),
   heartbeat: z.string(),
   skills: z.array(z.object({ name: z.string(), content: z.string() })),
-  openclaw_config: z.string(),
+  openclaw_config: openclawConfigSchema,
 };
 
 export const UpdateSandboxSchema = {
@@ -35,7 +49,7 @@ export const UpdateSandboxSchema = {
   memory: z.string(),
   heartbeat: z.string(),
   skills: z.array(z.object({ name: z.string(), content: z.string() })),
-  openclaw_config: z.string(),
+  openclaw_config: openclawConfigSchema,
 };
 
 export const RemoveSandboxSchema = {
@@ -59,4 +73,9 @@ export const ExportEnvironmentSchema = {
 export const GetSetupInstructionsSchema = {
   env_id: z.string(),
   user_level: z.string().optional(),
+};
+
+export const ImportEnvironmentSchema = {
+  directory_path: z.string(),
+  intent: z.string().optional(),
 };

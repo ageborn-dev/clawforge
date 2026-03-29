@@ -3,10 +3,12 @@ import {
   CreateEnvironmentSchema,
   ListEnvironmentsSchema,
   DeleteEnvironmentSchema,
+  ImportEnvironmentSchema,
 } from "../schemas/index.js";
-import { createEnvironment } from "../services/builder.js";
+import { createEnvironment, importEnvironmentFromDisk } from "../services/builder.js";
 import { listEnvironments, deleteEnvironment } from "../services/storage.js";
 import { McpToolResponse } from "../types.js";
+import { SESSION_TTL_MS } from "../constants.js";
 
 export function registerEnvironmentTools(server: McpServer): void {
   server.registerTool(
@@ -51,9 +53,9 @@ Returns: env_id to use in subsequent calls.`,
     "clawforge_list_environments",
     {
       title: "List Environments",
-      description: `List all active ClawForge environments on this machine. Environments expire after 24 hours.
+      description: `List all active ClawForge environments on this machine. Environments expire 24 hours after last update.
 
-Returns: List of environments with IDs, states, intents, and sandbox counts.`,
+Returns: List of environments with IDs, states, intents, sandbox counts, and time remaining.`,
       inputSchema: ListEnvironmentsSchema,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
@@ -62,9 +64,17 @@ Returns: List of environments with IDs, states, intents, and sandbox counts.`,
       if (envs.length === 0) {
         return { content: [{ type: "text", text: "No active environments. Use clawforge_create_environment to start." }] };
       }
-      const lines = envs.map(e =>
-        `• [${e.state}] ${e.id}\n  Intent: ${e.intent}\n  Sandboxes: ${e.sandboxes.length}\n  Created: ${new Date(e.createdAt).toLocaleString()}`
-      );
+      const lines = envs.map(e => {
+        const expiresInMs = SESSION_TTL_MS - (Date.now() - new Date(e.updatedAt).getTime());
+        const expiresInHours = Math.max(0, Math.floor(expiresInMs / (1000 * 60 * 60)));
+        const expiresInMins = Math.max(0, Math.floor((expiresInMs % (1000 * 60 * 60)) / (1000 * 60)));
+        const expiryLabel = expiresInMs <= 0
+          ? "⚠️ expiring soon"
+          : expiresInHours < 2
+            ? `⚠️ expires in ${expiresInHours}h ${expiresInMins}m`
+            : `expires in ${expiresInHours}h ${expiresInMins}m`;
+        return `• [${e.state}] ${e.id}\n  Intent: ${e.intent}\n  Sandboxes: ${e.sandboxes.length}\n  Updated: ${new Date(e.updatedAt).toLocaleString()}\n  ${expiryLabel}`;
+      });
       return { content: [{ type: "text", text: `Active environments (${envs.length}):\n\n${lines.join("\n\n")}` }] };
     }
   );
@@ -83,6 +93,48 @@ Args:
     async ({ env_id }: { env_id: string }): Promise<McpToolResponse> => {
       deleteEnvironment(env_id);
       return { content: [{ type: "text", text: `Environment ${env_id} deleted.` }] };
+    }
+  );
+
+  server.registerTool(
+    "clawforge_import_environment",
+    {
+      title: "Import Environment",
+      description: `Import an existing on-disk OpenClaw directory into a new ClawForge session.
+Scans the directory for sandbox folders (each containing SOUL.md, MEMORY.md, HEARTBEAT.md,
+openclaw.config.json, and skills/) and reconstructs them as a live environment.
+Use this to surgically update an already deployed OpenClaw project via ClawForge.
+
+Args:
+  - directory_path (string): Absolute path to the OpenClaw root directory (e.g. ~/openclaw/)
+  - intent (string, optional): Description of what this environment does
+
+Returns: env_id of the newly created session.`,
+      inputSchema: ImportEnvironmentSchema,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    },
+    async ({ directory_path, intent }: { directory_path: string; intent?: string }): Promise<McpToolResponse> => {
+      const env = importEnvironmentFromDisk(directory_path, intent);
+      if (!env) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: `Directory not found: ${directory_path}` }],
+        };
+      }
+      return {
+        content: [{
+          type: "text",
+          text: [
+            `✅ Environment imported`,
+            ``,
+            `env_id: ${env.id}`,
+            `Sandboxes imported: ${env.sandboxes.length}`,
+            env.sandboxes.map(s => `  - ${s.label} (${s.files.length} files)`).join("\n"),
+            ``,
+            `Use clawforge_list_sandboxes or clawforge_update_sandbox to modify sandboxes.`,
+          ].join("\n"),
+        }],
+      };
     }
   );
 }

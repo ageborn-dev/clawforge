@@ -39,7 +39,7 @@ Returns: sandbox_id and confirmation.`,
       inputSchema: AddSandboxSchema,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
-    async (params: { env_id: string; label: string; domain: string; description: string; channel: string; soul: string; memory: string; heartbeat: string; skills: { name: string; content: string }[]; openclaw_config: string }): Promise<McpToolResponse> => {
+    async (params: { env_id: string; label: string; domain: string; description: string; channel: string; soul: string; memory: string; heartbeat: string; skills: { name: string; content: string }[]; openclaw_config: Record<string, unknown> }): Promise<McpToolResponse> => {
       const sandbox = addSandboxToEnvironment(params.env_id, {
         label: params.label,
         domain: params.domain as TaskDomain,
@@ -95,7 +95,7 @@ Returns: Updated sandbox confirmation.`,
       inputSchema: UpdateSandboxSchema,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
-    async (params: { env_id: string; sandbox_id: string; label: string; domain: string; description: string; channel: string; soul: string; memory: string; heartbeat: string; skills: { name: string; content: string }[]; openclaw_config: string }): Promise<McpToolResponse> => {
+    async (params: { env_id: string; sandbox_id: string; label: string; domain: string; description: string; channel: string; soul: string; memory: string; heartbeat: string; skills: { name: string; content: string }[]; openclaw_config: Record<string, unknown> }): Promise<McpToolResponse> => {
       const updated = updateSandboxInEnvironment(params.env_id, params.sandbox_id, {
         label: params.label,
         domain: params.domain as TaskDomain,
