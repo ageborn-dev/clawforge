@@ -9,9 +9,25 @@ import {
   addSandboxToEnvironment,
   updateSandboxInEnvironment,
   removeSandboxFromEnvironment,
+  SkillInput,
 } from "../services/builder.js";
 import { loadEnvironment } from "../services/storage.js";
-import { McpToolResponse, TaskDomain } from "../types.js";
+import { McpToolResponse, TaskDomain, CronEntry } from "../types.js";
+
+interface SandboxParams {
+  env_id: string;
+  label: string;
+  domain: string;
+  description: string;
+  channel: string;
+  soul: string;
+  memory: string;
+  heartbeat: string;
+  agents_md: string;
+  skills: SkillInput[];
+  model?: string;
+  crons?: CronEntry[];
+}
 
 export function registerSandboxTools(server: McpServer): void {
   server.registerTool(
@@ -19,9 +35,8 @@ export function registerSandboxTools(server: McpServer): void {
     {
       title: "Add Sandbox",
       description: `Add a fully isolated sandboxed task to an existing environment.
-YOU (the AI assistant) must generate all file contents before calling this tool.
-Each sandbox has its own SOUL.md, MEMORY.md, HEARTBEAT.md, skills, and openclaw.config.json.
-Sandboxes are completely isolated — no context collision between them.
+Each sandbox is an independent agent with its own workspace — no context collision between them.
+If the user's goal has N distinct automation tasks, call this tool N times (once per task).
 
 Args:
   - env_id: Environment UUID
@@ -31,15 +46,17 @@ Args:
   - channel: Primary channel (whatsapp, telegram, email, slack, discord, youtube, etc.)
   - soul: Full SOUL.md content (agent identity, personality, rules)
   - memory: Full MEMORY.md content (persistent context stubs)
-  - heartbeat: Full HEARTBEAT.md content (scheduled tasks with cron)
-  - skills: Array of {name, content} skill files
-  - openclaw_config: JSON string for openclaw.config.json
+  - heartbeat: Full HEARTBEAT.md content (natural language periodic tasks, e.g. "Every 30 minutes: check inbox")
+  - agents_md: Full AGENTS.md content (workflow instructions specific to this agent)
+  - skills: Array of skill objects with name, description, content, and optional tags/requires_env/requires_bins
+  - model: Optional model override for this agent (e.g. "gpt-4o", "claude-3-5-sonnet"). Omit to use gateway default.
+  - crons: Optional array of precise scheduled tasks {name, schedule (cron expression), task (prompt)}
 
 Returns: sandbox_id and confirmation.`,
       inputSchema: AddSandboxSchema,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
-    async (params: { env_id: string; label: string; domain: string; description: string; channel: string; soul: string; memory: string; heartbeat: string; skills: { name: string; content: string }[]; openclaw_config: Record<string, unknown> }): Promise<McpToolResponse> => {
+    async (params: SandboxParams): Promise<McpToolResponse> => {
       const sandbox = addSandboxToEnvironment(params.env_id, {
         label: params.label,
         domain: params.domain as TaskDomain,
@@ -48,8 +65,10 @@ Returns: sandbox_id and confirmation.`,
         soul: params.soul,
         memory: params.memory,
         heartbeat: params.heartbeat,
+        agents_md: params.agents_md,
         skills: params.skills,
-        openclaw_config: params.openclaw_config,
+        model: params.model,
+        crons: params.crons,
       });
 
       if (!sandbox) {
@@ -95,7 +114,7 @@ Returns: Updated sandbox confirmation.`,
       inputSchema: UpdateSandboxSchema,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
-    async (params: { env_id: string; sandbox_id: string; label: string; domain: string; description: string; channel: string; soul: string; memory: string; heartbeat: string; skills: { name: string; content: string }[]; openclaw_config: Record<string, unknown> }): Promise<McpToolResponse> => {
+    async (params: SandboxParams & { sandbox_id: string }): Promise<McpToolResponse> => {
       const updated = updateSandboxInEnvironment(params.env_id, params.sandbox_id, {
         label: params.label,
         domain: params.domain as TaskDomain,
@@ -104,8 +123,10 @@ Returns: Updated sandbox confirmation.`,
         soul: params.soul,
         memory: params.memory,
         heartbeat: params.heartbeat,
+        agents_md: params.agents_md,
         skills: params.skills,
-        openclaw_config: params.openclaw_config,
+        model: params.model,
+        crons: params.crons,
       });
 
       if (!updated) {

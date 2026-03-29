@@ -1,22 +1,9 @@
 import { z } from "zod";
 
-const openclawConfigSchema = z.preprocess(
-  (val) => {
-    if (typeof val === "string") {
-      try {
-        return JSON.parse(val);
-      } catch {
-        throw new Error("openclaw_config must be valid JSON");
-      }
-    }
-    return val;
-  },
-  z.record(z.string(), z.any())
-);
-
 export const CreateEnvironmentSchema = {
   intent: z.string(),
   language: z.string().optional(),
+  default_model: z.string().optional(),
 };
 
 export const ListEnvironmentsSchema = {};
@@ -24,6 +11,21 @@ export const ListEnvironmentsSchema = {};
 export const DeleteEnvironmentSchema = {
   env_id: z.string(),
 };
+
+const SkillSchema = z.object({
+  name: z.string(),
+  description: z.string(),
+  content: z.string(),
+  tags: z.array(z.string()).optional(),
+  requires_env: z.array(z.string()).optional(),
+  requires_bins: z.array(z.string()).optional(),
+});
+
+const CronSchema = z.object({
+  name: z.string(),
+  schedule: z.string(),
+  task: z.string(),
+});
 
 export const AddSandboxSchema = {
   env_id: z.string(),
@@ -34,8 +36,10 @@ export const AddSandboxSchema = {
   soul: z.string(),
   memory: z.string(),
   heartbeat: z.string(),
-  skills: z.array(z.object({ name: z.string(), content: z.string() })),
-  openclaw_config: openclawConfigSchema,
+  agents_md: z.string(),
+  skills: z.array(SkillSchema),
+  model: z.string().optional(),
+  crons: z.array(CronSchema).optional(),
 };
 
 export const UpdateSandboxSchema = {
@@ -48,8 +52,10 @@ export const UpdateSandboxSchema = {
   soul: z.string(),
   memory: z.string(),
   heartbeat: z.string(),
-  skills: z.array(z.object({ name: z.string(), content: z.string() })),
-  openclaw_config: openclawConfigSchema,
+  agents_md: z.string(),
+  skills: z.array(SkillSchema),
+  model: z.string().optional(),
+  crons: z.array(CronSchema).optional(),
 };
 
 export const RemoveSandboxSchema = {

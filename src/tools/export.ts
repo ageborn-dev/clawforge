@@ -54,13 +54,13 @@ Returns a JSON object where keys are file paths and values are file contents.
 The client (Claude, Cursor, etc.) writes these files to the user's disk.
 
 File structure exported:
-  openclaw.json          — gateway config for all sandboxes
-  AGENTS.md             — routing table
-  {sandbox-name}/SOUL.md
-  {sandbox-name}/MEMORY.md
-  {sandbox-name}/HEARTBEAT.md
-  {sandbox-name}/skills/{skill}/SKILL.md
-  {sandbox-name}/openclaw.config.json
+  openclaw.json          — global gateway config (~/.openclaw/openclaw.json)
+  README.md              — deployment summary with agent names, channels, and tasks
+  {agent-name}/SOUL.md
+  {agent-name}/MEMORY.md
+  {agent-name}/HEARTBEAT.md
+  {agent-name}/AGENTS.md
+  {agent-name}/skills/{skill}/SKILL.md
 
 Args:
   - env_id: Environment UUID
@@ -122,21 +122,17 @@ Returns: Formatted setup guide.`,
               `# ClawForge Deploy — Expert`,
               ``,
               `## 1. Write exported files to disk`,
-              `Use clawforge_export_environment, then write each file to ~/openclaw/`,
+              `Use clawforge_export_environment, then write each file to disk:`,
+              `  - openclaw.json  →  ~/.openclaw/openclaw.json`,
+              ...sandboxNames.map(n => `  - ${n}/  →  ~/openclaw/${n}/`),
               ``,
-              `## 2. Structure`,
-              `~/openclaw/`,
-              `├── openclaw.json`,
-              `├── AGENTS.md`,
-              ...sandboxNames.map(n => `├── ${n}/`),
-              ``,
-              `## 3. Install OpenClaw`,
+              `## 2. Install OpenClaw`,
               `curl -fsSL https://openclaw.ai/install.sh | bash`,
               ``,
-              `## 4. Start gateway`,
-              `cd ~/openclaw && openclaw gateway start`,
+              `## 3. Start gateway`,
+              `openclaw gateway start`,
               ``,
-              `## 5. Verify`,
+              `## 4. Verify`,
               `openclaw agents list`,
             ].join("\n"),
           }],
@@ -151,7 +147,9 @@ Returns: Formatted setup guide.`,
             ``,
             `You have ${env.sandboxes.length} assistant(s) ready for: ${channels.join(", ")}`,
             ``,
-            `1. Ask your assistant (Claude/Cursor) to save the exported files to ~/openclaw/`,
+            `1. Ask your assistant (Claude/Cursor) to save the exported files:`,
+            `   - openclaw.json  →  ~/.openclaw/openclaw.json`,
+            `   - Each agent folder  →  ~/openclaw/{agent-name}/`,
             ``,
             `2. Install OpenClaw (run this in your terminal):`,
             `   curl -fsSL https://openclaw.ai/install.sh | bash`,
@@ -160,7 +158,7 @@ Returns: Formatted setup guide.`,
             `   Then run: export ANTHROPIC_API_KEY=your_key_here`,
             ``,
             `4. Start your assistants:`,
-            `   cd ~/openclaw && openclaw gateway start`,
+            `   openclaw gateway start`,
             ``,
             `5. Done! Your assistants are now live on ${channels.join(", ")}.`,
           ].join("\n"),

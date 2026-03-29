@@ -17,19 +17,19 @@ export function registerEnvironmentTools(server: McpServer): void {
       title: "Create Environment",
       description: `Create a new empty ClawForge environment session.
 Call this first, then use clawforge_add_sandbox to add sandboxed tasks to it.
-YOU (the AI assistant) generate the content for each sandbox based on the user's intent.
 This tool only creates the session container — it does not generate any files.
 
 Args:
   - intent (string): What the user wants to automate
   - language (string): Language for content (default: English)
+  - default_model (string, optional): Default AI model for all agents (e.g. "claude-4-6-sonnet", "gpt-5.1"). Omit to use OpenClaw's built-in default.
 
 Returns: env_id to use in subsequent calls.`,
       inputSchema: CreateEnvironmentSchema,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
-    async ({ intent, language }: { intent: string; language?: string }): Promise<McpToolResponse> => {
-      const env = createEnvironment(intent, language || "English");
+    async ({ intent, language, default_model }: { intent: string; language?: string; default_model?: string }): Promise<McpToolResponse> => {
+      const env = createEnvironment(intent, language || "English", default_model);
       return {
         content: [{
           type: "text",
@@ -41,8 +41,8 @@ Returns: env_id to use in subsequent calls.`,
             `Language: ${env.language}`,
             ``,
             `Next: use clawforge_add_sandbox to add sandboxed tasks.`,
-            `Each sandbox needs: label, domain, channel, soul, memory, heartbeat, skills, openclaw_config.`,
-            `YOU generate this content based on the user's intent.`,
+            `Each sandbox needs: label, domain, channel, soul, memory, heartbeat, agents_md, skills.`,
+            `Optional per-sandbox: model (override), crons (precise scheduled tasks).`,
           ].join("\n"),
         }],
       };
@@ -101,12 +101,12 @@ Args:
     {
       title: "Import Environment",
       description: `Import an existing on-disk OpenClaw directory into a new ClawForge session.
-Scans the directory for sandbox folders (each containing SOUL.md, MEMORY.md, HEARTBEAT.md,
-openclaw.config.json, and skills/) and reconstructs them as a live environment.
+Scans the directory for agent workspace folders, each containing SOUL.md, MEMORY.md, HEARTBEAT.md,
+AGENTS.md, and a skills/ subdirectory. Also reads the root openclaw.json for model overrides and crons.
 Use this to surgically update an already deployed OpenClaw project via ClawForge.
 
 Args:
-  - directory_path (string): Absolute path to the OpenClaw root directory (e.g. ~/openclaw/)
+  - directory_path (string): Absolute path to the OpenClaw workspaces root directory (e.g. ~/openclaw/)
   - intent (string, optional): Description of what this environment does
 
 Returns: env_id of the newly created session.`,

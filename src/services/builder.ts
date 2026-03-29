@@ -3,11 +3,21 @@ import path from "path";
 import { v4 as uuidv4 } from "uuid";
 import {
   ClawforgeEnvironment,
+  CronEntry,
   Sandbox,
   SandboxFile,
   TaskDomain,
 } from "../types.js";
 import { saveEnvironment, loadEnvironment } from "./storage.js";
+
+export interface SkillInput {
+  name: string;
+  description: string;
+  content: string;
+  tags?: string[];
+  requires_env?: string[];
+  requires_bins?: string[];
+}
 
 export interface SandboxInput {
   label: string;
@@ -17,35 +27,32 @@ export interface SandboxInput {
   soul: string;
   memory: string;
   heartbeat: string;
-  skills: Array<{ name: string; content: string }>;
-  openclaw_config: Record<string, unknown>;
+  agents_md: string;
+  skills: SkillInput[];
+  model?: string;
+  crons?: CronEntry[];
 }
 
-const CRON_FIELD_RE = /^[\*\d\/,\-]+$/;
-const NAMED_SCHEDULE_RE = /^@(yearly|annually|monthly|weekly|daily|midnight|hourly)(\s+.*)?$/i;
-
-function validateCronSchedules(content: string): string[] {
-  const issues: string[] = [];
-  for (const raw of content.split("\n")) {
-    const line = raw.trim();
-    const colonMatch = line.match(/^[-*]?\s*cron\s*:\s*(.+)$/i);
-    const schedule = colonMatch ? colonMatch[1].trim() : null;
-    const bareTokens = line.split(/\s+/);
-    const isBare =
-      !colonMatch &&
-      bareTokens.length >= 5 &&
-      bareTokens.slice(0, 5).every((t) => CRON_FIELD_RE.test(t));
-
-    const candidate = schedule ?? (isBare ? line : null);
-    if (!candidate) continue;
-    if (NAMED_SCHEDULE_RE.test(candidate)) continue;
-
-    const fields = candidate.split(/\s+/).slice(0, 5);
-    if (fields.length < 5 || !fields.every((f) => CRON_FIELD_RE.test(f))) {
-      issues.push(`invalid cron expression: "${candidate}"`);
+function buildSkillFrontmatter(skill: SkillInput): string {
+  const lines: string[] = ["---", `name: ${skill.name}`, `description: ${skill.description}`, "version: 1.0.0"];
+  if (skill.tags && skill.tags.length > 0) {
+    lines.push(`tags: [${skill.tags.join(", ")}]`);
+  }
+  const hasEnv = skill.requires_env && skill.requires_env.length > 0;
+  const hasBins = skill.requires_bins && skill.requires_bins.length > 0;
+  if (hasEnv || hasBins) {
+    lines.push("metadata:");
+    lines.push("  openclaw:");
+    lines.push("    requires:");
+    if (hasEnv) {
+      lines.push(`      env: [${skill.requires_env!.join(", ")}]`);
+    }
+    if (hasBins) {
+      lines.push(`      bins: [${skill.requires_bins!.join(", ")}]`);
     }
   }
-  return issues;
+  lines.push("---");
+  return lines.join("\n");
 }
 
 function assembleSandboxFiles(input: SandboxInput): SandboxFile[] {
@@ -53,21 +60,26 @@ function assembleSandboxFiles(input: SandboxInput): SandboxFile[] {
     { name: "SOUL.md", content: input.soul },
     { name: "MEMORY.md", content: input.memory },
     { name: "HEARTBEAT.md", content: input.heartbeat },
+    { name: "AGENTS.md", content: input.agents_md },
   ];
   for (const skill of input.skills) {
     const safeName = skill.name.replace(/[^a-zA-Z0-9_\-]/g, "_");
-    files.push({ name: `skills/${safeName}/SKILL.md`, content: skill.content });
+    const frontmatter = buildSkillFrontmatter({ ...skill, name: safeName });
+    files.push({
+      name: `skills/${safeName}/SKILL.md`,
+      content: `${frontmatter}\n\n${skill.content}`,
+    });
   }
-  files.push({ name: "openclaw.config.json", content: JSON.stringify(input.openclaw_config, null, 2) });
   return files;
 }
 
-export function createEnvironment(intent: string, language: string): ClawforgeEnvironment {
+export function createEnvironment(intent: string, language: string, defaultModel?: string): ClawforgeEnvironment {
   const env: ClawforgeEnvironment = {
     id: uuidv4(),
     state: "review",
     intent,
     language,
+    defaultModel,
     sandboxes: [],
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
@@ -76,10 +88,7 @@ export function createEnvironment(intent: string, language: string): ClawforgeEn
   return env;
 }
 
-export function addSandboxToEnvironment(
-  envId: string,
-  input: SandboxInput
-): Sandbox | null {
+export function addSandboxToEnvironment(envId: string, input: SandboxInput): Sandbox | null {
   const env = loadEnvironment(envId);
   if (!env) return null;
 
@@ -89,6 +98,8 @@ export function addSandboxToEnvironment(
     domain: input.domain,
     description: input.description,
     channel: input.channel,
+    model: input.model,
+    crons: input.crons,
     status: "ready",
     files: assembleSandboxFiles(input),
   };
@@ -99,11 +110,7 @@ export function addSandboxToEnvironment(
   return sandbox;
 }
 
-export function updateSandboxInEnvironment(
-  envId: string,
-  sandboxId: string,
-  input: SandboxInput
-): Sandbox | null {
+export function updateSandboxInEnvironment(envId: string, sandboxId: string, input: SandboxInput): Sandbox | null {
   const env = loadEnvironment(envId);
   if (!env) return null;
 
@@ -116,6 +123,8 @@ export function updateSandboxInEnvironment(
     domain: input.domain,
     description: input.description,
     channel: input.channel,
+    model: input.model,
+    crons: input.crons,
     status: "ready",
     files: assembleSandboxFiles(input),
   };
@@ -126,10 +135,7 @@ export function updateSandboxInEnvironment(
   return updated;
 }
 
-export function removeSandboxFromEnvironment(
-  envId: string,
-  sandboxId: string
-): boolean {
+export function removeSandboxFromEnvironment(envId: string, sandboxId: string): boolean {
   const env = loadEnvironment(envId);
   if (!env) return false;
 
@@ -142,31 +148,99 @@ export function removeSandboxFromEnvironment(
   return true;
 }
 
+const CHANNEL_DM_POLICIES: Record<string, string> = {
+  whatsapp: "pairing",
+  telegram: "open",
+  discord: "open",
+  slack: "open",
+  imessage: "pairing",
+};
+
 export function buildGatewayConfig(env: ClawforgeEnvironment): string {
-  const agents: Record<string, unknown> = {};
-  for (const sandbox of env.sandboxes) {
-    const key = sandbox.label.toLowerCase().replace(/\s+/g, "-");
-    let configJson: Record<string, unknown> = {};
-    try {
-      const f = sandbox.files.find(f => f.name === "openclaw.config.json");
-      if (f) configJson = JSON.parse(f.content);
-    } catch { configJson = {}; }
-    agents[key] = {
-      workspace: `~/openclaw/${key}`,
-      channel: sandbox.channel,
-      sandbox_id: sandbox.id,
-      ...configJson,
-    };
+  const channelSet = new Set(env.sandboxes.map(s => s.channel.toLowerCase()));
+  const channels: Record<string, unknown> = {};
+  for (const ch of channelSet) {
+    if (ch === "internal") continue;
+    channels[ch] = { enabled: true, ...(CHANNEL_DM_POLICIES[ch] ? { dmPolicy: CHANNEL_DM_POLICIES[ch] } : {}) };
   }
-  return JSON.stringify({ agents }, null, 2);
+
+  const agentDefaults: Record<string, unknown> = {
+    sandbox: "docker",
+    heartbeat: { every: "30m" },
+  };
+  if (env.defaultModel) {
+    agentDefaults.model = env.defaultModel;
+  }
+
+  const overrides: Record<string, unknown> = {};
+  for (const s of env.sandboxes) {
+    if (s.model) {
+      const key = s.label.toLowerCase().replace(/\s+/g, "-");
+      overrides[key] = { model: s.model };
+    }
+  }
+
+  const crons: Record<string, unknown> = {};
+  for (const s of env.sandboxes) {
+    if (!s.crons || s.crons.length === 0) continue;
+    const workspace = s.label.toLowerCase().replace(/\s+/g, "-");
+    for (const c of s.crons) {
+      const safeName = c.name.replace(/[^a-zA-Z0-9_\-]/g, "_");
+      crons[safeName] = { schedule: c.schedule, workspace, prompt: c.task };
+    }
+  }
+
+  const config: Record<string, unknown> = {
+    gateway: { port: 18789, bind: "loopback" },
+    agents: {
+      defaults: agentDefaults,
+      ...(Object.keys(overrides).length > 0 ? { overrides } : {}),
+    },
+    channels,
+    session: { scope: "per-sender" },
+    tools: { sandboxing: true, webSearch: true },
+    ...(Object.keys(crons).length > 0 ? { crons } : {}),
+    env: {},
+  };
+
+  if (env.defaultModel) {
+    (config as Record<string, unknown>).models = { primaryModel: env.defaultModel };
+  }
+
+  return JSON.stringify(config, null, 2);
 }
 
-export function buildAgentsRoutingMd(env: ClawforgeEnvironment): string {
-  const rows = env.sandboxes.map(s => {
+export function buildSetupReadme(env: ClawforgeEnvironment): string {
+  const lines: string[] = [
+    `# ClawForge Deployment — ${env.intent}`,
+    ``,
+    `Generated: ${new Date().toISOString()}`,
+    ``,
+    `## Agents`,
+    ``,
+  ];
+  for (const s of env.sandboxes) {
     const key = s.label.toLowerCase().replace(/\s+/g, "-");
-    return `| ${s.channel} | ${key} | ${s.description} |`;
-  });
-  return `# Agent Routing — ClawForge Environment\n\n| Channel | Agent | Notes |\n|---|---|---|\n${rows.join("\n")}\n\n> Generated by ClawForge on ${new Date().toISOString()}\n`;
+    lines.push(`### ${s.label}`);
+    lines.push(`- **Workspace:** \`~/openclaw/${key}/\``);
+    lines.push(`- **Channel:** ${s.channel}`);
+    lines.push(`- **Domain:** ${s.domain}`);
+    lines.push(`- **Description:** ${s.description}`);
+    if (s.model) lines.push(`- **Model override:** ${s.model}`);
+    if (s.crons && s.crons.length > 0) {
+      lines.push(`- **Scheduled tasks:**`);
+      for (const c of s.crons) {
+        lines.push(`  - \`${c.schedule}\` — ${c.task}`);
+      }
+    }
+    lines.push(``);
+  }
+  lines.push(`## Deployment`);
+  lines.push(``);
+  lines.push(`1. Copy \`openclaw.json\` to \`~/.openclaw/openclaw.json\``);
+  lines.push(`2. Copy each agent folder to \`~/openclaw/{agent-name}/\``);
+  lines.push(`3. Run \`openclaw gateway start\``);
+  return lines.join("\n");
 }
 
 export function validateEnvironment(envId: string): string[] {
@@ -178,24 +252,23 @@ export function validateEnvironment(envId: string): string[] {
 
   for (const s of env.sandboxes) {
     const names = s.files.map(f => f.name);
-    for (const req of ["SOUL.md", "MEMORY.md", "HEARTBEAT.md", "openclaw.config.json"]) {
+    for (const req of ["SOUL.md", "MEMORY.md", "HEARTBEAT.md", "AGENTS.md"]) {
       if (!names.includes(req)) issues.push(`Sandbox "${s.label}": missing ${req}`);
     }
     if (s.status === "error") issues.push(`Sandbox "${s.label}": status is error`);
 
     const hbFile = s.files.find(f => f.name === "HEARTBEAT.md");
-    if (hbFile) {
-      for (const cronIssue of validateCronSchedules(hbFile.content)) {
-        issues.push(`Sandbox "${s.label}": ${cronIssue}`);
-      }
+    if (hbFile && hbFile.content.trim().length === 0) {
+      issues.push(`Sandbox "${s.label}": HEARTBEAT.md is empty`);
     }
 
-    const cfgFile = s.files.find(f => f.name === "openclaw.config.json");
-    if (cfgFile) {
-      try {
-        JSON.parse(cfgFile.content);
-      } catch {
-        issues.push(`Sandbox "${s.label}": openclaw.config.json contains invalid JSON`);
+    if (s.crons) {
+      const CRON_FIELD_RE = /^[\*\d\/,\-]+$/;
+      for (const c of s.crons) {
+        const fields = c.schedule.trim().split(/\s+/);
+        if (fields.length !== 5 || !fields.every(f => CRON_FIELD_RE.test(f))) {
+          issues.push(`Sandbox "${s.label}": invalid cron schedule "${c.schedule}" in cron entry "${c.name}"`);
+        }
       }
     }
   }
@@ -205,7 +278,7 @@ export function validateEnvironment(envId: string): string[] {
 
 const SECRET_KEY_RE = /key|token|secret|password|api/i;
 
-function extractSecrets(
+function extractSecretsFromConfig(
   obj: Record<string, unknown>,
   prefix: string
 ): { envVars: Record<string, string>; sanitized: Record<string, unknown> } {
@@ -214,16 +287,11 @@ function extractSecrets(
 
   for (const [k, v] of Object.entries(obj)) {
     const varName = `${prefix}_${k.toUpperCase()}`;
-    if (
-      typeof v === "string" &&
-      v.length > 0 &&
-      SECRET_KEY_RE.test(k) &&
-      !v.startsWith("process.env")
-    ) {
+    if (typeof v === "string" && v.length > 0 && SECRET_KEY_RE.test(k) && !v.startsWith("process.env")) {
       envVars[varName] = v;
       sanitized[k] = `process.env.${varName}`;
     } else if (typeof v === "object" && v !== null && !Array.isArray(v)) {
-      const nested = extractSecrets(v as Record<string, unknown>, varName);
+      const nested = extractSecretsFromConfig(v as Record<string, unknown>, varName);
       Object.assign(envVars, nested.envVars);
       sanitized[k] = nested.sanitized;
     } else {
@@ -238,30 +306,25 @@ export function exportEnvironment(envId: string): Record<string, string> | null 
   const env = loadEnvironment(envId);
   if (!env || env.sandboxes.length === 0) return null;
 
-  const files: Record<string, string> = {
-    "openclaw.json": buildGatewayConfig(env),
-    "AGENTS.md": buildAgentsRoutingMd(env),
-  };
-
   const allEnvVars: Record<string, string> = {};
+  const gatewayConfigRaw = JSON.parse(buildGatewayConfig(env)) as Record<string, unknown>;
+  const prefix = "OPENCLAW";
+  const { envVars: gwEnvVars, sanitized: sanitizedConfig } = extractSecretsFromConfig(
+    (gatewayConfigRaw.env ?? {}) as Record<string, unknown>,
+    prefix
+  );
+  Object.assign(allEnvVars, gwEnvVars);
+  gatewayConfigRaw.env = sanitizedConfig;
+
+  const files: Record<string, string> = {
+    "openclaw.json": JSON.stringify(gatewayConfigRaw, null, 2),
+    "README.md": buildSetupReadme(env),
+  };
 
   for (const sandbox of env.sandboxes) {
     const key = sandbox.label.toLowerCase().replace(/\s+/g, "-");
-    const prefix = key.toUpperCase().replace(/-/g, "_");
-
     for (const file of sandbox.files) {
-      if (file.name === "openclaw.config.json") {
-        try {
-          const configObj = JSON.parse(file.content) as Record<string, unknown>;
-          const { envVars, sanitized } = extractSecrets(configObj, prefix);
-          Object.assign(allEnvVars, envVars);
-          files[`${key}/${file.name}`] = JSON.stringify(sanitized, null, 2);
-        } catch {
-          files[`${key}/${file.name}`] = file.content;
-        }
-      } else {
-        files[`${key}/${file.name}`] = file.content;
-      }
+      files[`${key}/${file.name}`] = file.content;
     }
   }
 
@@ -272,11 +335,37 @@ export function exportEnvironment(envId: string): Record<string, string> | null 
   return files;
 }
 
-export function importEnvironmentFromDisk(
-  dirPath: string,
-  intent?: string
-): ClawforgeEnvironment | null {
+export function importEnvironmentFromDisk(dirPath: string, intent?: string): ClawforgeEnvironment | null {
   if (!fs.existsSync(dirPath)) return null;
+
+  let defaultModel: string | undefined;
+  const gwPath = path.join(dirPath, "openclaw.json");
+  const agentOverrides: Record<string, { model?: string }> = {};
+  const agentCrons: Record<string, CronEntry[]> = {};
+
+  if (fs.existsSync(gwPath)) {
+    try {
+      const gw = JSON.parse(fs.readFileSync(gwPath, "utf8")) as Record<string, unknown>;
+      const agents = gw.agents as Record<string, unknown> | undefined;
+      if (agents) {
+        const defaults = agents.defaults as Record<string, unknown> | undefined;
+        if (defaults?.model) defaultModel = defaults.model as string;
+        const overrides = agents.overrides as Record<string, Record<string, unknown>> | undefined;
+        if (overrides) {
+          for (const [name, cfg] of Object.entries(overrides)) {
+            agentOverrides[name] = { model: cfg.model as string | undefined };
+          }
+        }
+      }
+      const crons = gw.crons as Record<string, { schedule: string; workspace: string; prompt: string }> | undefined;
+      if (crons) {
+        for (const [name, c] of Object.entries(crons)) {
+          if (!agentCrons[c.workspace]) agentCrons[c.workspace] = [];
+          agentCrons[c.workspace].push({ name, schedule: c.schedule, task: c.prompt });
+        }
+      }
+    } catch { /* ignore parse errors */ }
+  }
 
   const sandboxes: Sandbox[] = [];
 
@@ -285,7 +374,7 @@ export function importEnvironmentFromDisk(
     const sandboxDir = path.join(dirPath, entry.name);
     const files: SandboxFile[] = [];
 
-    for (const fname of ["SOUL.md", "MEMORY.md", "HEARTBEAT.md", "openclaw.config.json"]) {
+    for (const fname of ["SOUL.md", "MEMORY.md", "HEARTBEAT.md", "AGENTS.md"]) {
       const fpath = path.join(sandboxDir, fname);
       if (fs.existsSync(fpath)) {
         files.push({ name: fname, content: fs.readFileSync(fpath, "utf8") });
@@ -298,22 +387,22 @@ export function importEnvironmentFromDisk(
         if (!skillEntry.isDirectory()) continue;
         const skillFile = path.join(skillsDir, skillEntry.name, "SKILL.md");
         if (fs.existsSync(skillFile)) {
-          files.push({
-            name: `skills/${skillEntry.name}/SKILL.md`,
-            content: fs.readFileSync(skillFile, "utf8"),
-          });
+          files.push({ name: `skills/${skillEntry.name}/SKILL.md`, content: fs.readFileSync(skillFile, "utf8") });
         }
       }
     }
 
     if (files.length === 0) continue;
 
+    const override = agentOverrides[entry.name];
     sandboxes.push({
       id: uuidv4(),
       label: entry.name,
       domain: "custom",
       description: `Imported from ${entry.name}`,
       channel: "unknown",
+      model: override?.model,
+      crons: agentCrons[entry.name],
       status: "ready",
       files,
     });
@@ -324,6 +413,7 @@ export function importEnvironmentFromDisk(
     state: "review",
     intent: intent ?? `Imported from ${dirPath}`,
     language: "English",
+    defaultModel,
     sandboxes,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),

@@ -13,6 +13,12 @@ export type SandboxStatus = "ready" | "error";
 
 export type EnvironmentState = "review" | "ready";
 
+export interface CronEntry {
+  name: string;
+  schedule: string;
+  task: string;
+}
+
 export interface SandboxFile {
   name: string;
   content: string;
@@ -24,6 +30,8 @@ export interface Sandbox {
   domain: TaskDomain;
   description: string;
   channel: string;
+  model?: string;
+  crons?: CronEntry[];
   status: SandboxStatus;
   files: SandboxFile[];
 }
@@ -33,6 +41,7 @@ export interface ClawforgeEnvironment {
   state: EnvironmentState;
   intent: string;
   language: string;
+  defaultModel?: string;
   sandboxes: Sandbox[];
   createdAt: string;
   updatedAt: string;
