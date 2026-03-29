@@ -2,7 +2,7 @@ import fs from "fs";
 import path from "path";
 import { v4 as uuidv4 } from "uuid";
 import {
-  ClawforgeEnvironment,
+  ClawmcpEnvironment,
   CronEntry,
   Sandbox,
   SandboxFile,
@@ -87,8 +87,8 @@ export function createEnvironment(
   sessionScope?: string,
   envVars?: string[],
   channelModels?: Record<string, string>
-): ClawforgeEnvironment {
-  const env: ClawforgeEnvironment = {
+): ClawmcpEnvironment {
+  const env: ClawmcpEnvironment = {
     id: uuidv4(),
     state: "review",
     intent,
@@ -176,7 +176,7 @@ const CHANNEL_DM_POLICIES: Record<string, string> = {
   imessage: "pairing",
 };
 
-export function buildGatewayConfig(env: ClawforgeEnvironment): string {
+export function buildGatewayConfig(env: ClawmcpEnvironment): string {
   const channelAgents: Record<string, string[]> = {};
   for (const s of env.sandboxes) {
     const agentKey = s.label.toLowerCase().replace(/\s+/g, "-");
@@ -248,9 +248,9 @@ export function buildGatewayConfig(env: ClawforgeEnvironment): string {
   return JSON.stringify(config, null, 2);
 }
 
-export function buildSetupReadme(env: ClawforgeEnvironment): string {
+export function buildSetupReadme(env: ClawmcpEnvironment): string {
   const lines: string[] = [
-    `# ClawForge Deployment — ${env.intent}`,
+    `# ClawMCP Deployment — ${env.intent}`,
     ``,
     `Generated: ${new Date().toISOString()}`,
     ``,
@@ -372,7 +372,7 @@ export function exportEnvironment(envId: string): Record<string, string> | null 
   return files;
 }
 
-export function importEnvironmentFromDisk(dirPath: string, intent?: string): ClawforgeEnvironment | null {
+export function importEnvironmentFromDisk(dirPath: string, intent?: string): ClawmcpEnvironment | null {
   if (!fs.existsSync(dirPath)) return null;
 
   let defaultModel: string | undefined;
@@ -458,7 +458,7 @@ export function importEnvironmentFromDisk(dirPath: string, intent?: string): Cla
     });
   }
 
-  const env: ClawforgeEnvironment = {
+  const env: ClawmcpEnvironment = {
     id: uuidv4(),
     state: "review",
     intent: intent ?? `Imported from ${dirPath}`,

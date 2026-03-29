@@ -1,5 +1,5 @@
 {
-  "name": "clawforge-mcp-server",
+  "name": "clawmcp",
   "version": "1.0.0",
   "description": "Openclaw Mcp Server builder",
   "main": "index.js",

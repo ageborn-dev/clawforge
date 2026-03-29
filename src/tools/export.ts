@@ -13,7 +13,7 @@ import { McpToolResponse } from "../types.js";
 
 export function registerExportTools(server: McpServer): void {
   server.registerTool(
-    "clawforge_validate_environment",
+    "clawmcp_validate_environment",
     {
       title: "Validate Environment",
       description: `Check an environment for missing files or configuration issues before exporting.
@@ -46,7 +46,7 @@ Returns: List of issues found, or confirmation that everything is valid.`,
   );
 
   server.registerTool(
-    "clawforge_export_environment",
+    "clawmcp_export_environment",
     {
       title: "Export Environment",
       description: `Export the complete environment as a structured file tree.
@@ -92,7 +92,7 @@ Returns: JSON with { files: { "path": "content", ... }, sandbox_count, intent }`
   );
 
   server.registerTool(
-    "clawforge_get_setup_instructions",
+    "clawmcp_get_setup_instructions",
     {
       title: "Get Setup Instructions",
       description: `Get step-by-step deployment instructions for an exported environment.
@@ -119,10 +119,10 @@ Returns: Formatted setup guide.`,
           content: [{
             type: "text",
             text: [
-              `# ClawForge Deploy — Expert`,
+              `# ClawMCP Deploy — Expert`,
               ``,
               `## 1. Write exported files to disk`,
-              `Use clawforge_export_environment, then write each file to disk:`,
+              `Use clawmcp_export_environment, then write each file to disk:`,
               `  - openclaw.json  →  ~/.openclaw/openclaw.json`,
               ...sandboxNames.map(n => `  - ${n}/  →  ~/openclaw/${n}/`),
               ``,

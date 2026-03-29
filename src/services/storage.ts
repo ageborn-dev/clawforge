@@ -1,6 +1,6 @@
 import fs from "fs";
 import path from "path";
-import { ClawforgeEnvironment } from "../types.js";
+import { ClawmcpEnvironment } from "../types.js";
 import { SESSION_DIR, SESSION_TTL_MS } from "../constants.js";
 
 function ensureDir(): void {
@@ -13,15 +13,15 @@ function sessionPath(envId: string): string {
   return path.join(SESSION_DIR, `${envId}.json`);
 }
 
-export function saveEnvironment(env: ClawforgeEnvironment): void {
+export function saveEnvironment(env: ClawmcpEnvironment): void {
   ensureDir();
   fs.writeFileSync(sessionPath(env.id), JSON.stringify(env, null, 2), "utf8");
 }
 
-export function loadEnvironment(envId: string): ClawforgeEnvironment | null {
+export function loadEnvironment(envId: string): ClawmcpEnvironment | null {
   const p = sessionPath(envId);
   if (!fs.existsSync(p)) return null;
-  const env: ClawforgeEnvironment = JSON.parse(fs.readFileSync(p, "utf8"));
+  const env: ClawmcpEnvironment = JSON.parse(fs.readFileSync(p, "utf8"));
   if (Date.now() - new Date(env.updatedAt).getTime() > SESSION_TTL_MS) {
     fs.unlinkSync(p);
     return null;
@@ -34,11 +34,11 @@ export function deleteEnvironment(envId: string): void {
   if (fs.existsSync(p)) fs.unlinkSync(p);
 }
 
-export function listEnvironments(): ClawforgeEnvironment[] {
+export function listEnvironments(): ClawmcpEnvironment[] {
   ensureDir();
-  const envs: ClawforgeEnvironment[] = [];
+  const envs: ClawmcpEnvironment[] = [];
   for (const file of fs.readdirSync(SESSION_DIR).filter(f => f.endsWith(".json"))) {
-    const env: ClawforgeEnvironment = JSON.parse(
+    const env: ClawmcpEnvironment = JSON.parse(
       fs.readFileSync(path.join(SESSION_DIR, file), "utf8")
     );
     if (Date.now() - new Date(env.updatedAt).getTime() > SESSION_TTL_MS) {

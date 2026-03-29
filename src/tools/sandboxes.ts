@@ -31,7 +31,7 @@ interface SandboxParams {
 
 export function registerSandboxTools(server: McpServer): void {
   server.registerTool(
-    "clawforge_add_sandbox",
+    "clawmcp_add_sandbox",
     {
       title: "Add Sandbox",
       description: `Add a fully isolated agent sandbox to an existing environment.
@@ -99,7 +99,7 @@ Returns: sandbox_id and confirmation.`,
   );
 
   server.registerTool(
-    "clawforge_update_sandbox",
+    "clawmcp_update_sandbox",
     {
       title: "Update Sandbox",
       description: `Replace all files in an existing sandbox with new generated content.
@@ -108,8 +108,8 @@ Only this sandbox is affected — all others remain untouched.
 
 Args:
   - env_id: Environment UUID
-  - sandbox_id: Sandbox UUID (from clawforge_list_sandboxes)
-  - All same file content fields as clawforge_add_sandbox
+  - sandbox_id: Sandbox UUID (from clawmcp_list_sandboxes)
+  - All same file content fields as clawmcp_add_sandbox
 
 Returns: Updated sandbox confirmation.`,
       inputSchema: UpdateSandboxSchema,
@@ -144,7 +144,7 @@ Returns: Updated sandbox confirmation.`,
   );
 
   server.registerTool(
-    "clawforge_remove_sandbox",
+    "clawmcp_remove_sandbox",
     {
       title: "Remove Sandbox",
       description: `Remove a specific sandbox from an environment. All other sandboxes are unaffected.
@@ -170,7 +170,7 @@ Returns: Confirmation.`,
   );
 
   server.registerTool(
-    "clawforge_list_sandboxes",
+    "clawmcp_list_sandboxes",
     {
       title: "List Sandboxes",
       description: `List all sandboxes in an environment with their IDs, domains, channels, and file lists.

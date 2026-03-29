@@ -12,11 +12,11 @@ import { SESSION_TTL_MS } from "../constants.js";
 
 export function registerEnvironmentTools(server: McpServer): void {
   server.registerTool(
-    "clawforge_create_environment",
+    "clawmcp_create_environment",
     {
       title: "Create Environment",
-      description: `Create a new empty ClawForge environment session.
-Call this first, then use clawforge_add_sandbox to add sandboxed tasks to it.
+      description: `Create a new empty ClawMCP environment session.
+Call this first, then use clawmcp_add_sandbox to add sandboxed tasks to it.
 This tool only creates the session container — it does not generate any files.
 
 Args:
@@ -66,7 +66,7 @@ Returns: env_id to use in subsequent calls.`,
             `Intent: ${env.intent}`,
             `Language: ${env.language}`,
             ``,
-            `Next: use clawforge_add_sandbox to add sandboxed tasks.`,
+            `Next: use clawmcp_add_sandbox to add sandboxed tasks.`,
             `Each sandbox needs: label, domain, channels, soul, memory, heartbeat, agents_md, skills.`,
             `Optional per-sandbox: model (override), crons (precise scheduled tasks).`,
           ].join("\n"),
@@ -76,10 +76,10 @@ Returns: env_id to use in subsequent calls.`,
   );
 
   server.registerTool(
-    "clawforge_list_environments",
+    "clawmcp_list_environments",
     {
       title: "List Environments",
-      description: `List all active ClawForge environments on this machine. Environments expire 24 hours after last update.
+      description: `List all active ClawMCP environments on this machine. Environments expire 24 hours after last update.
 
 Returns: List of environments with IDs, states, intents, sandbox counts, and time remaining.`,
       inputSchema: ListEnvironmentsSchema,
@@ -88,7 +88,7 @@ Returns: List of environments with IDs, states, intents, sandbox counts, and tim
     async (): Promise<McpToolResponse> => {
       const envs = listEnvironments();
       if (envs.length === 0) {
-        return { content: [{ type: "text", text: "No active environments. Use clawforge_create_environment to start." }] };
+        return { content: [{ type: "text", text: "No active environments. Use clawmcp_create_environment to start." }] };
       }
       const lines = envs.map(e => {
         const expiresInMs = SESSION_TTL_MS - (Date.now() - new Date(e.updatedAt).getTime());
@@ -106,7 +106,7 @@ Returns: List of environments with IDs, states, intents, sandbox counts, and tim
   );
 
   server.registerTool(
-    "clawforge_delete_environment",
+    "clawmcp_delete_environment",
     {
       title: "Delete Environment",
       description: `Permanently delete an environment and all its sandboxes. Cannot be undone.
@@ -123,14 +123,14 @@ Args:
   );
 
   server.registerTool(
-    "clawforge_import_environment",
+    "clawmcp_import_environment",
     {
       title: "Import Environment",
-      description: `Import an existing on-disk OpenClaw directory into a new ClawForge session.
+      description: `Import an existing on-disk OpenClaw directory into a new ClawMCP session.
 Scans the directory for agent workspace folders, each containing SOUL.md, MEMORY.md, HEARTBEAT.md,
 AGENTS.md, and a skills/ subdirectory. Also reads the root openclaw.json for model overrides,
 crons, and channel-to-agent bindings to recover full channel assignments per sandbox.
-Use this to surgically update an already deployed OpenClaw project via ClawForge.
+Use this to surgically update an already deployed OpenClaw project via ClawMCP.
 
 Args:
   - directory_path (string): Absolute path to the OpenClaw workspaces root directory (e.g. ~/openclaw/)
@@ -158,7 +158,7 @@ Returns: env_id of the newly created session.`,
             `Sandboxes imported: ${env.sandboxes.length}`,
             env.sandboxes.map(s => `  - ${s.label} (channels: ${s.channels.join(", ")}, ${s.files.length} files)`).join("\n"),
             ``,
-            `Use clawforge_list_sandboxes or clawforge_update_sandbox to modify sandboxes.`,
+            `Use clawmcp_list_sandboxes or clawmcp_update_sandbox to modify sandboxes.`,
           ].join("\n"),
         }],
       };

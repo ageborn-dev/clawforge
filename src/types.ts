@@ -36,7 +36,7 @@ export interface Sandbox {
   files: SandboxFile[];
 }
 
-export interface ClawforgeEnvironment {
+export interface ClawmcpEnvironment {
   id: string;
   state: EnvironmentState;
   intent: string;
